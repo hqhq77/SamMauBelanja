@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Q&A Dashboard - Compact Edit</title>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+    <style>
+        :root {
+            --bg: #121212; --text: #e0e0e0; --sidebar-bg: #1e1e1e;
+            --border: #333333; --accent: #3b82f6; --danger: #ef4444; --success: #22c55e;
+            --modal-bg: rgba(0, 0, 0, 0.85);
+        }
+        [data-theme="light"] {
+            --bg: #ffffff; --text: #333333; --sidebar-bg: #f9f9f9;
+            --border: #dddddd; --accent: #2563eb;
+        }
+
+        body { font-family: 'Segoe UI', sans-serif; margin: 0; display: flex; height: 100vh; background: var(--bg); color: var(--text); overflow: hidden; }
+        .main { flex: 1; padding: 30px; overflow-y: auto; }
+        .top-bar { display: flex; justify-content: flex-end; margin-bottom: 10px; }
+        
+        .resizer { width: 6px; cursor: col-resize; background: var(--border); transition: 0.2s; z-index: 10; }
+        .sidebar { width: 33.33vw; min-width: 280px; background: var(--sidebar-bg); padding: 30px; display: flex; flex-direction: column; border-left: 1px solid var(--border); gap: 20px; box-sizing: border-box; }
+
+        table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+        th { text-align: left; padding: 15px; border-bottom: 2px solid var(--border); color: #888; font-size: 13px; text-transform: uppercase; }
+        td { padding: 15px; border-bottom: 1px solid var(--border); vertical-align: middle; word-break: break-word; white-space: normal; }
+        
+        .action-cell { display: flex; align-items: center; justify-content: center; gap: 12px; }
+        .btn-ui { padding: 10px 18px; border: none; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 13px; }
+        .btn-edit { background: var(--accent); color: white; }
+        .btn-delete { background: var(--danger); color: white; }
+
+        textarea { 
+            width: 100%; min-height: 4.5em; padding: 10px; box-sizing: border-box;
+            background: var(--bg); color: var(--text); border: 1px solid var(--border); 
+            border-radius: 4px; font-family: inherit; resize: none; line-height: 1.5; overflow: hidden;
+        }
+
+        /* Edit Row Specifics */
+        .edit-row { background: rgba(59, 130, 246, 0.05); }
+        .edit-wrapper { display: flex; flex-direction: column; gap: 10px; padding: 10px 0; }
+        .edit-inputs { display: flex; gap: 15px; width: 100%; }
+        .edit-actions { display: flex; justify-content: flex-end; gap: 10px; }
+        
+        .update-btn { background: var(--success); color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 13px; }
+        .cancel-btn { background: #666; color: white; border: none; padding: 8px 16px; border-radius: 4px; cursor: pointer; font-weight: bold; font-size: 13px; }
+
+        #duplicateModal {
+            display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: var(--modal-bg); z-index: 1000; align-items: center; justify-content: center;
+        }
+        .modal-box {
+            background: var(--sidebar-bg); padding: 30px; border-radius: 8px; border: 1px solid var(--border);
+            max-width: 500px; width: 90%; text-align: center; box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+        }
+        .modal-actions { display: flex; justify-content: center; gap: 15px; margin-top: 25px; }
+
+        .input-group { flex: 1; display: flex; flex-direction: column; gap: 5px; }
+        .add-btn-box { width: 100%; height: 70px; border: 3px solid var(--text); display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: bold; cursor: pointer; }
+        .sidebar-link { color: var(--text); text-decoration: underline; cursor: pointer; font-size: 14px; background: none; border: none; padding: 0; text-align: left; }
+    </style>
+</head>
+<body>
+
+    <div id="duplicateModal">
+        <div class="modal-box">
+            <h2 style="color: var(--danger); margin-top: 0;">Duplicate Detected!</h2>
+            <p id="modalMsg" style="line-height: 1.6;"></p>
+            <div class="modal-actions">
+                <button class="btn-ui" style="background: var(--success); color: white;" onclick="confirmAction('keep')">Keep Anyway</button>
+                <button class="btn-ui" style="background: var(--accent); color: white;" onclick="confirmAction('modify')">Modify Entry</button>
+                <button class="btn-ui" style="background: var(--danger); color: white;" onclick="confirmAction('discard')">Discard</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="main">
+        <div class="top-bar"><button style="padding: 5px 12px; cursor: pointer;" onclick="toggleMode()">Theme</button></div>
+        <table>
+            <thead>
+                <tr>
+                    <th style="width: 50px;">NO.</th>
+                    <th>Question</th>
+                    <th>Answer</th>
+                    <th style="width: 200px; text-align: center;">Actions</th>
+                </tr>
+            </thead>
+            <tbody id="tableBody"></tbody>
+        </table>
+    </div>
+
+    <div class="resizer" id="resizer"></div>
+
+    <div class="sidebar" id="sidebar">
+        <h3 style="margin: 0;">Create Entry</h3>
+        <div class="input-group">
+            <label style="font-size: 11px; font-weight: bold; opacity: 0.7;">QUESTION</label>
+            <textarea id="newQ" placeholder="Type question..." oninput="autoExpand(this)"></textarea>
+        </div>
+        <div class="input-group">
+            <label style="font-size: 11px; font-weight: bold; opacity: 0.7;">ANSWER</label>
+            <textarea id="newA" placeholder="Type answer..." oninput="autoExpand(this)"></textarea>
+        </div>
+        <div class="add-btn-box" onclick="initiateSave('create')">Add</div>
+
+        <div style="margin-top: auto; display: flex; flex-direction: column; gap: 12px;">
+            <input type="file" id="excelInput" style="display: none;" accept=".xlsx, .csv" onchange="importFile(this)">
+            <button class="sidebar-link" onclick="document.getElementById('excelInput').click()">Import excel</button>
+            <button class="sidebar-link" onclick="downloadTemplate()">template</button>
+        </div>
+    </div>
+
+    <script>
+        let data = JSON.parse(localStorage.getItem('qa_v12')) || [];
+        let editingIndex = null;
+        let pendingSave = null;
+
+        function autoExpand(el) {
+            el.style.height = 'auto';
+            el.style.height = el.scrollHeight + 'px';
+        }
+
+        function render() {
+            const tbody = document.getElementById('tableBody');
+            tbody.innerHTML = '';
+            data.forEach((item, index) => {
+                const tr = document.createElement('tr');
+                tr.innerHTML = `<td>${index+1}</td><td>${item.q.trim()}</td><td>${item.a.trim()}</td><td><div class="action-cell"><button class="btn-ui btn-edit" onclick="toggleEdit(${index})">Edit</button><button class="btn-ui btn-delete" onclick="deleteItem(${index})">Delete</button></div></td>`;
+                tbody.appendChild(tr);
+
+                if (editingIndex === index) {
+                    const editTr = document.createElement('tr');
+                    editTr.className = 'edit-row';
+                    editTr.innerHTML = `
+                        <td colspan="4">
+                            <div class="edit-wrapper">
+                                <div class="edit-inputs">
+                                    <div class="input-group"><textarea id="editQ" oninput="autoExpand(this)">${item.q}</textarea></div>
+                                    <div class="input-group"><textarea id="editA" oninput="autoExpand(this)">${item.a}</textarea></div>
+                                </div>
+                                <div class="edit-actions">
+                                    <button class="update-btn" onclick="initiateSave('update', ${index})">Update</button>
+                                    <button class="cancel-btn" onclick="toggleEdit(null)">Cancel</button>
+                                </div>
+                            </div>
+                        </td>`;
+                    tbody.appendChild(editTr);
+                    autoExpand(document.getElementById('editQ'));
+                    autoExpand(document.getElementById('editA'));
+                }
+            });
+            localStorage.setItem('qa_v12', JSON.stringify(data));
+        }
+
+        function initiateSave(type, index = null) {
+            const q = (type === 'create' ? document.getElementById('newQ') : document.getElementById('editQ')).value.trim();
+            const a = (type === 'create' ? document.getElementById('newA') : document.getElementById('editA')).value.trim();
+
+            if (!q || !a) return alert("Fields cannot be empty.");
+
+            const totalDup = data.find((item, i) => item.q === q && item.a === a && i !== index);
+            const qDup = data.find((item, i) => item.q === q && i !== index);
+
+            if (totalDup || qDup) {
+                pendingSave = { q, a, index, type };
+                let msg = totalDup ? "This exact Question and Answer already exists." : "This Question already exists with a different answer.";
+                document.getElementById('modalMsg').innerText = msg + "\nHow would you like to proceed?";
+                document.getElementById('duplicateModal').style.display = 'flex';
+            } else {
+                finalizeSave(q, a, index, type);
+            }
+        }
+
+        function confirmAction(choice) {
+            document.getElementById('duplicateModal').style.display = 'none';
+            if (choice === 'keep') {
+                finalizeSave(pendingSave.q, pendingSave.a, pendingSave.index, pendingSave.type);
+            } else if (choice === 'discard') {
+                if(pendingSave.type === 'create') {
+                    document.getElementById('newQ').value = '';
+                    document.getElementById('newA').value = '';
+                } else {
+                    editingIndex = null;
+                    render();
+                }
+            }
+            pendingSave = null;
+        }
+
+        function finalizeSave(q, a, index, type) {
+            if (type === 'create') {
+                data.push({ q, a });
+                document.getElementById('newQ').value = '';
+                document.getElementById('newA').value = '';
+                document.getElementById('newQ').style.height = '4.5em';
+                document.getElementById('newA').style.height = '4.5em';
+            } else {
+                data[index] = { q, a };
+                editingIndex = null;
+            }
+            render();
+        }
+
+        function importFile(input) {
+            const file = input.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const workbook = XLSX.read(e.target.result, { type: 'binary' });
+                const json = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]);
+                json.forEach(row => {
+                    let extractedQ = "", extractedA = "";
+                    Object.keys(row).forEach(key => {
+                        const lowKey = key.toLowerCase();
+                        if (lowKey.includes("question")) extractedQ = row[key];
+                        else if (lowKey.includes("answer")) extractedA = row[key];
+                    });
+                    if (extractedQ || extractedA) data.push({ q: String(extractedQ).trim(), a: String(extractedA).trim() });
+                });
+                render();
+            };
+            reader.readAsBinaryString(file);
+        }
+
+        function downloadTemplate() {
+            const ws = XLSX.utils.json_to_sheet([{ "Question": "", "Answer": "" }]);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "Template");
+            XLSX.writeFile(wb, "QA_Template.xlsx");
+        }
+
+        function toggleEdit(index) { editingIndex = (editingIndex === index) ? null : index; render(); }
+        function deleteItem(index) { if(confirm("Delete this?")) { data.splice(index, 1); editingIndex = null; render(); } }
+        function toggleMode() { document.body.setAttribute('data-theme', document.body.getAttribute('data-theme') === 'light' ? 'dark' : 'light'); }
+
+        const resizer = document.getElementById("resizer");
+        const sidebar = document.getElementById("sidebar");
+        resizer.addEventListener("mousedown", (e) => {
+            document.addEventListener("mousemove", doResize);
+            document.addEventListener("mouseup", () => document.removeEventListener("mousemove", doResize));
+        });
+        function doResize(e) {
+            let newWidth = window.innerWidth - e.clientX;
+            if (newWidth > 250 && newWidth < window.innerWidth / 2) sidebar.style.width = newWidth + "px";
+        }
+        render();
+    </script>
+</body>
+</html>
